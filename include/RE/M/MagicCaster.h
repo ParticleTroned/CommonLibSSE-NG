@@ -45,6 +45,7 @@ namespace RE
 		{
 		public:
 			inline static constexpr auto RTTI = RTTI_MagicCaster__PostCreationCallback;
+			inline static constexpr auto VTABLE = VTABLE_MagicCaster__PostCreationCallback;
 
 			~PostCreationCallback() override;  // 00
 
@@ -87,6 +88,13 @@ namespace RE
 		virtual void                       FinishLoadGame(BGSLoadGameBuffer* a_buf);                                                                                                                                                        // 1A
 		virtual void                       PrepareSound(MagicSystem::SoundID a_sound, MagicItem* a_spell);                                                                                                                                  // 1B
 		virtual void                       AdjustActiveEffect(ActiveEffect* a_activeEffect, float a_power, bool a_arg3);                                                                                                                    // 1C
+#if defined(EXCLUSIVE_SKYRIM_VR)
+		virtual void Unk_VR_1D(void);  // 1D - VR only
+		virtual void Unk_VR_1E(void);  // 1E - VR only
+#elif defined(SKYRIM_CROSS_VR)
+		SKYRIM_REL_VR_VIRTUAL void Unk_VR_1D(void);  // 1D - VR only
+		SKYRIM_REL_VR_VIRTUAL void Unk_VR_1E(void);  // 1E - VR only
+#endif
 
 		MagicTarget* FindPickTarget(NiPoint3& a_targetLocation, TESObjectCELL** a_targetCell, bhkPickData& a_pickData);
 		bool         FindTargets(float a_effectivenessMult, std::uint32_t& a_targetCount, TESBoundObject* a_source, bool a_loadCast, bool a_adjustOnlyHostileEffectiveness);
@@ -100,16 +108,16 @@ namespace RE
 		void         UpdateImpl(float a_delta);
 
 		// members
-		BSTArray<BSSoundHandle>            sounds;             // 08
-		ObjectRefHandle                    desiredTarget;      // 20
-		std::uint32_t                      pad24;              // 24
-		MagicItem*                         currentSpell;       // 28
-		REX::EnumSet<State, std::uint32_t> state;              // 30
-		float                              castingTimer;       // 34
-		float                              currentSpellCost;   // 38
-		float                              magnitudeOverride;  // 3C
-		float                              nextTargetUpdate;   // 40
-		float                              projectileTimer;    // 44
+		BSTArray<BSSoundHandle>             sounds;             // 08
+		ObjectRefHandle                     desiredTarget;      // 20
+		std::uint32_t                       pad24;              // 24
+		MagicItem*                          currentSpell;       // 28
+		REX::TEnumSet<State, std::uint32_t> state;              // 30
+		float                               castingTimer;       // 34
+		float                               currentSpellCost;   // 38
+		float                               magnitudeOverride;  // 3C
+		float                               nextTargetUpdate;   // 40
+		float                               projectileTimer;    // 44
 	};
 	static_assert(sizeof(MagicCaster) == 0x48);
 }

@@ -12,6 +12,7 @@ namespace RE
 	class BGSArtObjectCloneTask;
 	class BSLight;
 	class ReferenceEffectController;
+	class TESForm;
 
 	struct BSAnimationGraphEvent;
 
@@ -67,18 +68,7 @@ namespace RE
 		void                       AdjustActiveEffect(ActiveEffect* a_activeEffect, float a_power, bool a_arg3) override;                                                                  // 1C
 
 		// add
-#if defined(EXCLUSIVE_SKYRIM_FLAT)
-		virtual void Update(float a_delta);  // 1D
-#elif defined(EXCLUSIVE_SKYRIM_VR)
-		virtual void Unk_VR_1D(void);        // 1D - VR only
-		virtual void Unk_VR_1E(void);        // 1E - VR only
-		virtual void Update(float a_delta);  // 1F
-#else
-		// Cross-VR build: VR has 2 additional virtuals before Update
-		SKYRIM_REL_VR_VIRTUAL void Unk_VR_1D(void);        // 1D - VR only
-		SKYRIM_REL_VR_VIRTUAL void Unk_VR_1E(void);        // 1E - VR only
-		virtual void               Update(float a_delta);  // 1D (SE/AE) / 1F (VR)
-#endif
+		SKYRIM_REL_VR_VIRTUAL void Update(float a_delta);  // 1D (SE/AE) / 1F (VR)
 
 		void CheckAttachCastingArt()
 		{
@@ -87,19 +77,32 @@ namespace RE
 			return func(this);
 		}
 
+		TESForm* GetCastingSourceDefaultObject()
+		{
+			using func_t = TESForm*(ActorMagicCaster*);
+			static REL::Relocation<func_t> func{ RELOCATION_ID(33380, 34161) };
+			return func(this);
+		}
+		const BSFixedString* GetSpellFireEventName()
+		{
+			using func_t = const BSFixedString*(ActorMagicCaster*);
+			static REL::Relocation<func_t> func{ RELOCATION_ID(33381, 34162) };
+			return func(this);
+		}
+
 		// members
-		RefAttachTechniqueInput            castingArtData;               // 64
-		NiPointer<BGSArtObjectCloneTask>   cloneTask;                    // B0
-		Actor*                             actor;                        // B8
-		NiNode*                            magicNode;                    // C0
-		NiPointer<BSLight>                 light;                        // C8
-		InterruptHandler_t*                interruptHandler;             // D0
-		BGSLoadGameSubBuffer               loadGameSubBuffer;            // D8
-		BGSArtObject*                      castingArt;                   // E0
-		ReferenceEffectController*         weaponEnchantmentController;  // E8
-		float                              costCharged;                  // F0
-		MagicSystem::CastingSource         castingSource;                // F4
-		REX::EnumSet<Flags, std::uint32_t> flags;                        // F8
+		RefAttachTechniqueInput             castingArtData;               // 64
+		NiPointer<BGSArtObjectCloneTask>    cloneTask;                    // B0
+		Actor*                              actor;                        // B8
+		NiNode*                             magicNode;                    // C0
+		NiPointer<BSLight>                  light;                        // C8
+		InterruptHandler_t*                 interruptHandler;             // D0
+		BGSLoadGameSubBuffer                loadGameSubBuffer;            // D8
+		BGSArtObject*                       castingArt;                   // E0
+		ReferenceEffectController*          weaponEnchantmentController;  // E8
+		float                               costCharged;                  // F0
+		MagicSystem::CastingSource          castingSource;                // F4
+		REX::TEnumSet<Flags, std::uint32_t> flags;                        // F8
 	};
 	static_assert(sizeof(ActorMagicCaster) == 0x100);
 }

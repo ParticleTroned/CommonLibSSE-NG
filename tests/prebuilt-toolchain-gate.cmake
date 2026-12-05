@@ -12,6 +12,7 @@ function(bundle name family version)
     set(dir "${_tmp}/${name}")
     file(MAKE_DIRECTORY "${dir}/include" "${dir}/lib" "${dir}/extern/openvr/headers")
     file(WRITE "${dir}/lib/CommonLibSSE.lib" "")
+    file(WRITE "${dir}/lib/commonlib-shared.lib" "")
     file(WRITE "${dir}/lib/openvr_api.lib" "")
     if(NOT family STREQUAL "-")
         file(WRITE "${dir}/TOOLCHAIN_ID.txt" "${family}")
@@ -141,6 +142,145 @@ expect_override("Debug configuration" MSVC MSVC 19.44.35207 msvc FALSE BUILD_TYP
 expect_override("unpromised multi-config" MSVC MSVC 19.44.35207 msvc FALSE CONFIGURATIONS "Debug;Release")
 expect_override("release-only multi-config promise" MSVC MSVC 19.44.35207 msvc TRUE CONFIGURATIONS "Debug;Release" MULTICONFIG ON)
 expect_override("source requirement overrides multi-config bundle" MSVC MSVC 19.44.35207 msvc FALSE SOURCE_ONLY CONFIGURATIONS "Debug;Release" MULTICONFIG ON)
+
+
+
+set(_complete_dir "${_tmp}/complete")
+file(MAKE_DIRECTORY "${_complete_dir}/include" "${_complete_dir}/lib" "${_complete_dir}/extern/openvr/headers")
+file(WRITE "${_complete_dir}/lib/CommonLibSSE.lib" "")
+file(WRITE "${_complete_dir}/lib/openvr_api.lib" "")
+_commonlib_prebuilt_complete("${_complete_dir}" _got_missing_shared)
+if(_got_missing_shared STREQUAL "FALSE")
+    message(STATUS "PASS prebuilt completeness rejects bundle missing commonlib-shared.lib")
+else()
+    message(SEND_ERROR "FAIL prebuilt completeness missing commonlib-shared.lib: got ${_got_missing_shared}, expected FALSE")
+endif()
+file(WRITE "${_complete_dir}/lib/commonlib-shared.lib" "")
+_commonlib_prebuilt_complete("${_complete_dir}" _got_complete)
+if(_got_complete STREQUAL "TRUE")
+    message(STATUS "PASS prebuilt completeness accepts bundle with commonlib-shared.lib")
+else()
+    message(SEND_ERROR "FAIL prebuilt completeness with commonlib-shared.lib: got ${_got_complete}, expected TRUE")
+endif()
+
+foreach(_library CommonLibSSE commonlib-shared openvr_api)
+    set(_path "${_complete_dir}/lib/${_library}.lib")
+    file(REMOVE "${_path}")
+    file(MAKE_DIRECTORY "${_path}")
+    _commonlib_prebuilt_complete("${_complete_dir}" _got_directory)
+    if(_got_directory)
+        message(SEND_ERROR "FAIL prebuilt completeness accepted ${_library}.lib directory")
+    else()
+        message(STATUS "PASS prebuilt completeness rejects ${_library}.lib directory")
+    endif()
+    file(REMOVE_RECURSE "${_path}")
+    file(WRITE "${_path}" "")
+endforeach()
+
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/CommonLibSharedOptions.cmake")
+function(expect_missing name definitions want)
+    set(COMMONLIB_INI ON)
+    set(COMMONLIB_JSON ON)
+    set(COMMONLIB_TOML OFF)
+    set(COMMONLIB_RANDOM OFF)
+    commonlib_missing_shared_options("${definitions}" got)
+    if(got STREQUAL want)
+        message(STATUS "PASS ${name}")
+    else()
+        message(SEND_ERROR "FAIL ${name}: missing='${got}', expected '${want}'")
+    endif()
+endfunction()
+
+expect_missing("exported package with the requested features"
+    "$<$<BOOL:ON>:COMMONLIB_OPTION_INI=1>;$<$<BOOL:ON>:COMMONLIB_OPTION_JSON=1>" "")
+expect_missing("exported package without a requested feature"
+    "$<$<BOOL:ON>:COMMONLIB_OPTION_INI=1>;$<$<BOOL:OFF>:COMMONLIB_OPTION_JSON=1>" "json")
+expect_missing("plain definitions" "COMMONLIB_OPTION_INI=1;COMMONLIB_OPTION_JSON=1" "")
+expect_missing("package without definitions" "_defs-NOTFOUND" "ini;json")
+
+# The dependency gate: each stamped package must match the bundle's major.minor.
+file(MAKE_DIRECTORY "${_tmp}/deps")
+file(WRITE "${_tmp}/deps/DEPENDENCY_VERSIONS.txt" "fmt 12.2.0\nspdlog 1.17.0\n")
+function(expect_deps name fmt spdlog dir want)
+    set(fmt_VERSION "${fmt}")
+    set(spdlog_VERSION "${spdlog}")
+    _commonlib_prebuilt_deps_compatible("${dir}" got)
+    if(got STREQUAL want)
+        message(STATUS "PASS ${name}")
+    else()
+        message(SEND_ERROR "FAIL ${name}: compatible=${got}, expected ${want}")
+    endif()
+endfunction()
+
+expect_deps("same fmt and spdlog minors" 12.2.1 1.17.0 "${_tmp}/deps" TRUE)
+expect_deps("older fmt minor" 12.1.0 1.17.0 "${_tmp}/deps" FALSE)
+expect_deps("older spdlog minor" 12.2.0 1.16.0 "${_tmp}/deps" FALSE)
+expect_deps("missing stamped dependency version" "" 1.17.0 "${_tmp}/deps" FALSE)
+expect_deps("invalid stamped dependency version" 12.2.0 "unknown" "${_tmp}/deps" FALSE)
+expect_deps("malformed stamped dependency version" 12.2.0 "1.17broken" "${_tmp}/deps" FALSE)
+expect_deps("unstamped bundle" 12.1.0 1.16.0 "${_tmp}/legacy" TRUE)
+file(MAKE_DIRECTORY "${_tmp}/deps-directory/DEPENDENCY_VERSIONS.txt")
+expect_deps("dependency stamp is a directory" 12.2.0 1.17.0 "${_tmp}/deps-directory" FALSE)
+
+# spdlog's format backend and wide-char options must match the bundle's stamp exactly.
+file(MAKE_DIRECTORY "${_tmp}/opts")
+file(WRITE "${_tmp}/opts/DEPENDENCY_VERSIONS.txt"
+    "spdlog 1.17.0
+spdlog_options SPDLOG_FMT_EXTERNAL,SPDLOG_WCHAR_TO_UTF8_SUPPORT
+")
+function(expect_options name options want)
+    set(spdlog_VERSION 1.17.0)
+    set(spdlog_ABI_OPTIONS "${options}")
+    _commonlib_prebuilt_deps_compatible("${_tmp}/opts" got)
+    if(got STREQUAL want)
+        message(STATUS "PASS ${name}")
+    else()
+        message(SEND_ERROR "FAIL ${name}: compatible=${got}, expected ${want}")
+    endif()
+endfunction()
+
+expect_options("same spdlog options" "SPDLOG_FMT_EXTERNAL,SPDLOG_WCHAR_TO_UTF8_SUPPORT" TRUE)
+expect_options("std::format spdlog" "SPDLOG_USE_STD_FORMAT,SPDLOG_WCHAR_TO_UTF8_SUPPORT" FALSE)
+expect_options("spdlog without wchar" "SPDLOG_FMT_EXTERNAL" FALSE)
+expect_options("spdlog not found" "NOTFOUND" FALSE)
+expect_options("unresolved spdlog options" "UNKNOWN" FALSE)
+expect_deps("options-stamped bundle, versions only" 12.2.0 1.17.0 "${_tmp}/deps" TRUE)
+
+# The options come from spdlog's exported definitions and its tweakme.h, sorted and de-duplicated.
+file(WRITE "${_tmp}/opts/spdlog/tweakme.h"
+    "// #define SPDLOG_USE_STD_FORMAT
+#define SPDLOG_WCHAR_TO_UTF8_SUPPORT
+#define SPDLOG_FMT_EXTERNAL
+")
+commonlib_spdlog_options("SPDLOG_COMPILED_LIB;SPDLOG_FMT_EXTERNAL" "${_tmp}/opts" got)
+if(got STREQUAL "SPDLOG_FMT_EXTERNAL,SPDLOG_WCHAR_TO_UTF8_SUPPORT")
+    message(STATUS "PASS spdlog options from definitions and tweakme.h")
+else()
+    message(SEND_ERROR "FAIL spdlog options from definitions and tweakme.h: got '${got}'")
+endif()
+
+function(expect_spdlog_definitions name definitions dirs want)
+    commonlib_spdlog_options("${definitions}" "${dirs}" got)
+    if(got STREQUAL want)
+        message(STATUS "PASS ${name}")
+    else()
+        message(SEND_ERROR "FAIL ${name}: options='${got}', expected '${want}'")
+    endif()
+endfunction()
+
+expect_spdlog_definitions("assigned spdlog macros"
+    "SPDLOG_FMT_EXTERNAL=1;SPDLOG_WCHAR_TO_UTF8_SUPPORT=1" ""
+    "SPDLOG_FMT_EXTERNAL,SPDLOG_WCHAR_TO_UTF8_SUPPORT")
+expect_spdlog_definitions("zero-valued macros remain defined"
+    "SPDLOG_FMT_EXTERNAL=0" "" "SPDLOG_FMT_EXTERNAL")
+expect_spdlog_definitions("conditional spdlog macro is unknown"
+    "$<$<CONFIG:Release>:SPDLOG_USE_STD_FORMAT>" "" "UNKNOWN")
+expect_spdlog_definitions("conditional spdlog headers are unknown"
+    "SPDLOG_FMT_EXTERNAL" "$<BUILD_INTERFACE:${_tmp}/opts>" "UNKNOWN")
+file(WRITE "${_tmp}/spaced/spdlog/tweakme.h"
+    "  # define SPDLOG_WCHAR_FILENAMES\n\t#define\tSPDLOG_USE_STD_FORMAT\n")
+expect_spdlog_definitions("spaced spdlog header macros" "" "${_tmp}/spaced"
+    "SPDLOG_USE_STD_FORMAT,SPDLOG_WCHAR_FILENAMES")
 
 # The source requirement also bypasses all automatic-fetch paths, even without a bundle.
 set(COMMONLIB_BUILD_FROM_SOURCE ON)

@@ -36,7 +36,7 @@ The library is compiled **once**, for the config our xmake consumers use:
 | Axis | Value |
 |------|-------|
 | Runtime | **all** — `skyrim_se` + `skyrim_ae` + `skyrim_vr` |
-| REX | **`rex_ini` + `rex_json` + `rex_toml`** on (the full superset) |
+| REX | **`commonlib_ini` + `commonlib_json` + `commonlib_toml` + `commonlib_random`** on (the full superset) |
 | Trampoline | **`skse_xbyak`** on |
 | Patch diagnostics | **`skse_patch_safety`** on |
 | Build | `releasedbg`, x64, **MSVC** |
@@ -47,15 +47,16 @@ consumer **must** build with a compatible setup:
 
 - Compatible options: keep the `skyrim_*` runtimes **all on** (they default on and are the
   one layout-critical axis — disabling a runtime is **not** served, build from source). Every
-  REX config (`rex_ini`/`rex_json`/`rex_toml`) and `skse_xbyak` is additive and **all baked**,
-  so the lib is a full superset: a consumer may enable any combination (or none) and still
-  link — the symbols are present regardless.
+  REX config (`commonlib_ini`/`commonlib_json`/`commonlib_toml`/`commonlib_random`) and
+  `skse_xbyak` is additive: xmake builds `commonlib-shared` for the REX configs the consumer
+  picks and `skse_xbyak` is baked into the bundle, so any combination (or none) links.
 - Same mode/ABI: xmake `releasedbg` (release CRT `/MD`, `NDEBUG`). No `debug` bundle
   is published. A true `debug` build must compile from source.
 - Patch diagnostics are compiled into the bundle. To disable them with
   `--skse_patch_safety=n`, build CommonLib from source.
 - Same compiler family (**MSVC**) and a compatible MSVC toolset version. Toolset drift
-  between this bundle and the consumer is the most common cause of link/ABI errors.
+  between this bundle and the consumer is the most common cause of link/ABI errors. The cmake
+  resolver enforces this (see below); the xmake resolver does not compare versions.
   A bundle is only linked by a consumer of the same compiler family: objects from MSVC and from
   clang-cl disagree on how inline STL functions return small structs (`std::strong_ordering`),
   which links fine and then corrupts memory at runtime. The cmake release publishes both
@@ -69,9 +70,9 @@ Replace the `lib/commonlibsse-ng` **source submodule** with the **extracted bund
 (same path). Your existing build is otherwise unchanged:
 
 ```lua
-set_config("rex_ini", true)      -- match the bundle
+set_config("commonlib_ini", true) -- match the bundle
 set_config("skse_xbyak", true)
-includes("lib/commonlibsse-ng")  -- now a prebuilt bundle, not source
+includes("lib/commonlibsse-ng")   -- now a prebuilt bundle, not source
 
 target("my-plugin")
     add_deps("commonlibsse-ng")
@@ -81,7 +82,7 @@ target("my-plugin")
 
 `includes()` runs the bundled `xmake.lua`, which sees `lib/commonlibsse-ng.lib` and
 switches to prebuilt mode — same target, same `commonlibsse-ng.plugin` rule, same
-transitive deps (`directxmath`, `directxtk`, `spdlog`, `simpleini`, `xbyak`,
+transitive deps (`commonlib-shared`, `directxmath`, `directxtk`, `spdlog`, `xbyak`,
 `rapidcsv`), just no CommonLib recompile.
 
 ## Automatic fetch on a clean release tag (no bundle swap needed)
@@ -98,8 +99,8 @@ not on an exact tag, a dirty submodule, a missing/unverified asset, or no networ
 fetched, a disabled runtime (an ABI-incompatible header layout) is refused so it can't
 silently mislink. The download is cached under `build/.prebuilt/<tag>` and attempted at most
 once per tag. Local dev builds stay source-by-default (set `COMMONLIB_PREBUILT=1` to opt in).
-The consumer only needs the `skyrim_*` runtimes on (the default); `rex_ini`/`rex_json`/
-`rex_toml`/`skse_xbyak` are all optional (the lib bakes them all).
+The consumer only needs the `skyrim_*` runtimes on (the default); `commonlib_ini`/
+`commonlib_json`/`commonlib_toml`/`commonlib_random`/`skse_xbyak` are all optional.
 
 ## Size & cost
 
@@ -117,6 +118,7 @@ links against:
 
 ```
 lib/CommonLibSSE.lib     # the prebuilt static library (Release)
+lib/commonlib-shared.lib # commonlib-shared static library (Release)
 lib/openvr_api.lib       # linked PUBLIC by the target (the "all" config enables VR)
 include/                 # public headers (RE/ REL/ REX/ SKSE/)
 extern/openvr/headers/   # VR headers
@@ -133,7 +135,7 @@ The bundle is baked the same as the xmake one (skyrim all + `skse_xbyak` + all R
 MSVC, **`Release`** `/MD NDEBUG`, C++23), but the consumer only has to match the part that
 is ABI-critical. The **runtime set** (`ENABLE_SKYRIM_SE/AE/VR=ON`) changes the layout of
 dozens of public headers, so a consumer **must** build for all three. Every REX config
-(`REX_OPTION_INI`/`JSON`/`TOML`) and `SKSE_SUPPORT_XBYAK` is **additive** — each adds a
+(`COMMONLIB_INI`/`JSON`/`TOML`/`RANDOM`) and `SKSE_SUPPORT_XBYAK` is **additive** — each adds a
 self-contained `#if`'d namespace/block with no layout change (xbyak adds one non-virtual
 `Trampoline` method, again no data member) — and the bundle **bakes them all**, so the lib is
 a full **superset**: a consumer may enable any combination, or none, and still link (it sees
@@ -152,7 +154,7 @@ top-level project is CommonLib itself (you only auto-fetch when *consumed*), a D
 multi-config build (the bundle is Release `/MD`; a Debug `/MDd` link would be an ABI
 mismatch), a **static-CRT** consumer (`/MT` / the `x64-windows-static` triplet — the bundle
 is `/MD`, so the CRTs would collide), not on an exact tag, a dirty tree, options that don't
-match the baked config, a missing/unverified asset, or a **different MSVC toolset** than the
+match the baked config, a missing/unverified asset, or a **different MSVC toolset** from the
 one that produced the bundle (see below).
 
 A CRT/config match doesn't guarantee the bundle links: its objects may reference MSVC STL
@@ -172,6 +174,19 @@ consumer must also use a supported compiler and a known release dynamic CRT
 selection. These checks apply to explicit bundle overrides and cached bundles
 as well as automatic downloads.
 
+The bundle's objects also call into the consumer's own compiled `spdlog`, and a minor release can
+add an exported symbol the bundle then needs. A `DEPENDENCY_VERSIONS.txt` stamp records the version
+the lib compiled against, and `Prebuilt.cmake` falls back to source unless the consumer's `spdlog`
+shares the stamped **major.minor**. The stamp also records spdlog's format backend and wide-char
+options (`SPDLOG_FMT_EXTERNAL` or `SPDLOG_USE_STD_FORMAT`, `SPDLOG_WCHAR_TO_UTF8_SUPPORT`), which
+change the symbols the bundle imports, and these must match exactly. Assigned macros such as
+`SPDLOG_FMT_EXTERNAL=1` count as defined. Unresolved generator expressions, missing stamped
+dependency versions, or unavailable spdlog options select a source build. Historical bundles
+without the stamp or its `spdlog_options` record retain their compatibility fallback; use
+`-DCOMMONLIB_BUILD_FROM_SOURCE=ON` when those unstamped settings cannot be trusted.
+`-DCOMMONLIB_PREBUILT=OFF` forces a source
+build, in CI and with `COMMONLIB_PREBUILT_DIR` set.
+
 A **multi-config generator** (Visual Studio) is skipped by default because the config is
 chosen at build time, so Debug can't be ruled out. A consumer that only ever builds
 release-like configs can opt in with **`-DCOMMONLIB_PREBUILT_MULTICONFIG=ON`** (e.g. in its
@@ -187,10 +202,11 @@ stay source-by-default (`-DCOMMONLIB_PREBUILT=ON` to opt in), or point
 `-DCOMMONLIB_PREBUILT_DIR=<extracted bundle>` at a bundle to skip the download.
 
 The headers link `spdlog`/`DirectXTK` PUBLIC, so the consumer provides those header deps
-from **its own `vcpkg.json`** (`spdlog`, `fmt`, `directxtk`, `directxmath`) — exactly as a
-source build already requires. The REX config parsers (simpleini / nlohmann / toml11) live
-only in `REX.cpp` and their public headers (`REX::INI/JSON/TOML`) are dep-free, so a prebuilt
-consumer using them needs **nothing extra** — the parser is baked into the lib. The one
+from **its own `vcpkg.json`** (`spdlog` with `"default-features": false` and the `wchar`
+feature, `directxtk`, `directxmath`) — exactly as a source build already requires. The REX
+config parsers (simpleini / glaze / toml11 / xoshiro-cpp) live only in
+`commonlib-shared.lib` and their public headers are dep-free, so a prebuilt consumer using
+them needs **nothing extra** — the parser is baked into the lib. The one
 exception is **`xbyak`**: `SKSE/ContextHook.h` includes `<xbyak/xbyak.h>` directly, so a
 consumer that enables `SKSE_SUPPORT_XBYAK` must add `xbyak`. As with any CommonLibSSE-NG
 plugin, the consumer also supplies a **PCH** that includes `<SKSE/Impl/PCH.h>` and
