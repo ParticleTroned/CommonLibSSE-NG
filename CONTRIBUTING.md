@@ -4,7 +4,9 @@
 
 ### Conventional Commits
 
-This project uses [Conventional Commits](https://www.conventionalcommits.org/) for automated versioning and changelog generation.
+This project uses [Conventional Commits](https://www.conventionalcommits.org/) for
+upstream automated versioning and changelog generation. The CSX fork uses the
+explicit release workflow below.
 
 **Commit Format:** `<type>(<scope>): <subject>`
 
@@ -12,9 +14,9 @@ See the [Conventional Commits specification](https://www.conventionalcommits.org
 
 **Common types and their effect on versioning:**
 - `feat:` → Minor version bump (1.2.0 → 1.3.0)
-- `fix:`, `perf:`, `refactor:`, `style:` → Patch version bump (1.2.0 → 1.2.1)
+- `fix:`, `perf:`, `revert:` → Patch version bump (1.2.0 → 1.2.1)
 - `BREAKING CHANGE:` or `!` → Major version bump (1.2.0 → 2.0.0)
-- `docs:`, `test:`, `chore:`, `ci:`, `build:` → No version bump
+- `docs:`, `style:`, `refactor:`, `test:`, `chore:`, `ci:`, `build:` → No version bump
 
 **Examples:**
 ```bash
@@ -49,9 +51,38 @@ It performs:
 
 This ensures PRs can be squash-merged without requiring follow-up maintenance commits.
 
-### Semantic Versioning
+### CSX Fork Workflow
 
-Version bumps are **fully automated** using [semantic-release](https://github.com/semantic-release/semantic-release) based on conventional commits. When changes are merged to `ng` branch:
+For `ParticleTroned/CommonLibSSE-NG`, `ng` is the single permanent development
+branch. It contains upstream CommonLib together with the retained CSX fixes
+and optimizations. Configure `origin` for this fork and `upstream` for
+`https://github.com/alandtse/CommonLibSSE-NG.git`.
+
+1. Start from the current `origin/ng` and fetch the selected upstream release.
+2. Merge that release with its ancestry intact. Review the incoming changes
+   for CSX compatibility and preserve local fixes unless upstream provides a
+   verified equivalent. Fold conflict resolutions into the integration commit.
+3. Run the affected runtime builds and tests. Publish the reviewed result on
+   `ng` through an authorized merge or explicitly authorized direct push.
+   Do not squash upstream-sync merges, rebase shared history or force-push.
+4. Create an annotated tag such as `19.0.0-csx`. For another fork revision
+   based on the same upstream release, use `19.0.0-csx.1`, then `.2`, and
+   so on. Published tags are immutable and have no `v` or `commonlib-` prefix.
+5. Push `ng` and the tag before updating the consumer's submodule to that
+   exact commit. A moving branch name is not a consumer release pin.
+6. Remove temporary review branches only after their work is integrated and
+   they are no longer heads of open PRs.
+
+Keep the upstream base version in `CMakeLists.txt` and `vcpkg.json`; the CSX
+revision belongs in the tag. The semantic-release workflow is restricted to
+`alandtse/CommonLibSSE-NG`, including manual dispatch, so it cannot overwrite
+the fork's version metadata. Existing published tags remain valid.
+
+### Upstream Semantic Versioning
+
+In `alandtse/CommonLibSSE-NG`, version bumps are **fully automated** using
+[semantic-release](https://github.com/semantic-release/semantic-release)
+based on conventional commits. When changes are merged to `ng`:
 
 1. Analyzes commits since last release
 2. Determines next version number (based on commit types above)
@@ -68,8 +99,10 @@ Version bumps are **fully automated** using [semantic-release](https://github.co
 2. **Make changes** and commit using conventional commit format
 3. **Push branch** - maintenance workflow auto-formats on PR
 4. **Review** - ensure CI passes and maintenance commits are applied
-5. **Squash merge** - GitHub will preserve conventional commit format
-6. **Automatic release** - semantic-release runs on merge to `ng`
+5. **Merge** - squash ordinary feature PRs; preserve ancestry for CSX
+   upstream-sync merges
+6. **Release** - upstream runs semantic-release; the CSX fork follows the
+   explicit tag workflow above
 
 ### Local Development
 

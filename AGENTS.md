@@ -14,7 +14,29 @@ build presets, and conditional-compilation patterns (`ENABLE_SKYRIM_SE/AE/VR`,
 code gated by those macros; getting a three-way conditional wrong silently breaks one
 runtime's vtable layout without a compile error.
 
-Base branch for PRs: **`ng`** (not `main`/`master`). Never push directly to `ng`.
+Base branch for PRs: **`ng`** (not `main`/`master`). Push directly to `ng` only
+with explicit user authorization.
+
+## CSX fork maintenance
+
+- In `ParticleTroned/CommonLibSSE-NG`, keep `ng` as the single permanent
+  development branch containing upstream code and the retained CSX changes.
+  `origin` points to this fork; `upstream` points to `alandtse/CommonLibSSE-NG`.
+- Start updates from the current `origin/ng` and merge the selected upstream
+  release with its ancestry intact. Do not squash upstream imports or rebase
+  published history. Temporary review branches may be removed after integration
+  when they contain no unique work and are not heads of open PRs.
+- Review every incoming change for CSX runtime, ABI, ownership, threading and
+  hot-path effects. Retire a CSX patch only after verifying an equivalent
+  upstream correction, and validate all affected runtimes.
+- Keep `CMakeLists.txt` and `vcpkg.json` at the upstream base version.
+  Semantic-release runs only in the upstream repository. Publish reviewed
+  fork commits with immutable annotated tags: `<upstream-version>-csx`, then
+  `<upstream-version>-csx.1`, `.2`, and so on for further fork revisions of
+  that upstream release. Do not add a `v` or `commonlib-` prefix or move a
+  published tag.
+- Push the fork branch and tag before updating a consumer's exact submodule
+  commit. See `CONTRIBUTING.md` for the maintained fork workflow.
 
 ## Build & verify before claiming done
 
@@ -116,9 +138,9 @@ established pattern for this (see `test_consumer_live/` and its README).
 ## Commits & PRs
 
 - Conventional Commits (`type(scope): description`), title ≤ 50 chars, body wrapped at 72.
-  See `CONTRIBUTING.md` for the full type table and this repo's squash-merge/semantic-release
-  flow — get the PR title's type right, since squash-merge makes it the commit semantic-release
-  reads for the version bump. **`ci` is its own type, not a scope** — a workflow/CI-config-only
+  See `CONTRIBUTING.md` for the full type table and the upstream and CSX fork
+  release flows. Preserve upstream merge ancestry when syncing the fork.
+  **`ci` is its own type, not a scope** — a workflow/CI-config-only
   change is `ci: ...`, never `fix(ci): ...`/`feat(ci): ...`.
 - PR/commit descriptions describe the change for a reviewer evaluating the current diff, not
   the session history that produced it (no "resolved via rebase," no git-mechanics narration).
@@ -136,7 +158,8 @@ established pattern for this (see `test_consumer_live/` and its README).
   "outside diff range" findings (CodeRabbit and similar) are often embedded in the review body
   with no inline thread, so a threads-only query can report "no comments" while real findings
   exist.
-- Don't manually create release tags or hand-edit `vcpkg.json`/`CMakeLists.txt` version
-  fields — semantic-release owns both on merge to `ng`.
+- In upstream, semantic-release owns release tags and version fields. In the CSX
+  fork, follow the CSX fork maintenance rules above; preserve the upstream version
+  fields when resolving release-metadata conflicts.
 - Know this repo's actual default PR branch (`ng`, not `main`) before opening or targeting a
   PR.

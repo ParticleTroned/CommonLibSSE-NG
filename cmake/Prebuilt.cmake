@@ -9,13 +9,15 @@
 # Anything else (no exact tag, dirty tree, options that don't match the baked config,
 # missing/unverified asset, offline) leaves the output empty so the caller builds from
 # source. The download is cached under the build tree and attempted at most once per tag.
-# A bundle is only usable if all four pieces the IMPORTED target consumes are present
-# (include/, the lib, openvr lib + headers); otherwise a partial extraction or stale cache
-# would resolve and fail deep in configure/build instead of falling back to source.
+# Header directories and library files must exist before a bundle can replace a source build.
 function(_commonlib_prebuilt_complete dir out_var)
     if(IS_DIRECTORY "${dir}/include"
        AND EXISTS "${dir}/lib/CommonLibSSE.lib"
+       AND NOT IS_DIRECTORY "${dir}/lib/CommonLibSSE.lib"
+       AND EXISTS "${dir}/lib/commonlib-shared.lib"
+       AND NOT IS_DIRECTORY "${dir}/lib/commonlib-shared.lib"
        AND EXISTS "${dir}/lib/openvr_api.lib"
+       AND NOT IS_DIRECTORY "${dir}/lib/openvr_api.lib"
        AND IS_DIRECTORY "${dir}/extern/openvr/headers")
         set(${out_var} TRUE PARENT_SCOPE)
     else()
@@ -97,6 +99,127 @@ endfunction()
 
 option(COMMONLIB_BUILD_FROM_SOURCE "Build the checked-out sources even when a prebuilt bundle is available." OFF)
 
+# spdlog build options that change the symbols the bundle imports: the format backend and wide-char support.
+set(_COMMONLIB_SPDLOG_ABI_OPTIONS SPDLOG_FMT_EXTERNAL SPDLOG_USE_STD_FORMAT SPDLOG_WCHAR_TO_UTF8_SUPPORT SPDLOG_WCHAR_FILENAMES)
+
+# Which of those options a spdlog build enables (its exported definitions plus any tweakme.h defines),
+# sorted and comma-joined so the result survives a file(STRINGS) round trip in the bundle stamp.
+function(commonlib_spdlog_options definitions include_dirs out_var)
+    set(_found)
+    foreach(_def IN LISTS definitions)
+        if(_def MATCHES "\\$<")
+            set(${out_var} "UNKNOWN" PARENT_SCOPE)
+            return()
+        endif()
+        # spdlog tests macro presence, so NAME=0 is still enabled.
+        string(REGEX REPLACE "=.*$" "" _name "${_def}")
+        if(_name IN_LIST _COMMONLIB_SPDLOG_ABI_OPTIONS)
+            list(APPEND _found "${_name}")
+        endif()
+    endforeach()
+    foreach(_dir IN LISTS include_dirs)
+        if(_dir MATCHES "\\$<" OR IS_DIRECTORY "${_dir}/spdlog/tweakme.h")
+            set(${out_var} "UNKNOWN" PARENT_SCOPE)
+            return()
+        endif()
+        if(NOT EXISTS "${_dir}/spdlog/tweakme.h")
+            continue()
+        endif()
+        file(STRINGS "${_dir}/spdlog/tweakme.h" _lines REGEX "^[ \t]*#[ \t]*define[ \t]+SPDLOG_")
+        foreach(_line IN LISTS _lines)
+            if(_line MATCHES "^[ \t]*#[ \t]*define[ \t]+(SPDLOG_[A-Z0-9_]+)")
+                if(CMAKE_MATCH_1 IN_LIST _COMMONLIB_SPDLOG_ABI_OPTIONS)
+                    list(APPEND _found "${CMAKE_MATCH_1}")
+                endif()
+            endif()
+        endforeach()
+    endforeach()
+    list(REMOVE_DUPLICATES _found)
+    list(SORT _found)
+    list(JOIN _found "," _joined)
+    set(${out_var} "${_joined}" PARENT_SCOPE)
+endfunction()
+
+function(_commonlib_consumer_spdlog_options out_var)
+    set(${out_var} "" PARENT_SCOPE)
+    if(NOT TARGET spdlog::spdlog)
+        find_package(spdlog CONFIG QUIET)
+    endif()
+    if(NOT TARGET spdlog::spdlog)
+        set(${out_var} "NOTFOUND" PARENT_SCOPE)
+        return()
+    endif()
+    get_target_property(_defs spdlog::spdlog INTERFACE_COMPILE_DEFINITIONS)
+    get_target_property(_dirs spdlog::spdlog INTERFACE_INCLUDE_DIRECTORIES)
+    foreach(_var _defs _dirs)
+        if(NOT ${_var})
+            set(${_var} "")
+        endif()
+    endforeach()
+    commonlib_spdlog_options("${_defs}" "${_dirs}" _options)
+    set(${out_var} "${_options}" PARENT_SCOPE)
+endfunction()
+
+# Stamped dependencies must match major.minor and spdlog ABI options.
+# Unknown consumer metadata cannot establish binary compatibility.
+function(_commonlib_prebuilt_deps_compatible dir out_var)
+    set(${out_var} TRUE PARENT_SCOPE)
+    set(_stamp "${dir}/DEPENDENCY_VERSIONS.txt")
+    if(IS_DIRECTORY "${_stamp}")
+        set(${out_var} FALSE PARENT_SCOPE)
+        return()
+    endif()
+    if(NOT EXISTS "${_stamp}")
+        return()
+    endif()
+    file(STRINGS "${_stamp}" _lines)
+    foreach(_line IN LISTS _lines)
+        if(_line MATCHES "^spdlog_options ?(.*)$")
+            set(_want "${CMAKE_MATCH_1}")
+            if(NOT DEFINED spdlog_ABI_OPTIONS)
+                _commonlib_consumer_spdlog_options(spdlog_ABI_OPTIONS)
+            endif()
+            if(spdlog_ABI_OPTIONS STREQUAL "NOTFOUND" OR spdlog_ABI_OPTIONS STREQUAL "UNKNOWN"
+               OR NOT spdlog_ABI_OPTIONS STREQUAL _want)
+                set(${out_var} FALSE PARENT_SCOPE)
+                message(STATUS "CommonLibSSE prebuilt bundle was built against spdlog with [${_want}] but this "
+                                "build's spdlog has [${spdlog_ABI_OPTIONS}] - building from source instead of "
+                                "risking an unresolved-symbol link.")
+                return()
+            endif()
+            continue()
+        endif()
+        if(NOT _line MATCHES "^([A-Za-z0-9_]+) ([0-9]+)\\.([0-9]+)")
+            continue()
+        endif()
+        set(_name "${CMAKE_MATCH_1}")
+        set(_want "${CMAKE_MATCH_2}.${CMAKE_MATCH_3}")
+        if(NOT DEFINED ${_name}_VERSION)
+            find_package(${_name} CONFIG QUIET)
+        endif()
+        if(NOT "${${_name}_VERSION}" MATCHES "^([0-9]+)\\.([0-9]+)(\\.[0-9]+)*$")
+            set(${out_var} FALSE PARENT_SCOPE)
+            message(STATUS "CommonLibSSE prebuilt dependency ${_name} version is unavailable - building from source.")
+            return()
+        endif()
+        if(NOT "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}" STREQUAL _want)
+            set(${out_var} FALSE PARENT_SCOPE)
+            message(STATUS "CommonLibSSE prebuilt bundle was built against ${_name} ${_want} but this build "
+                            "uses ${${_name}_VERSION} - building from source instead of risking an "
+                            "unresolved-symbol link.")
+            return()
+        endif()
+    endforeach()
+endfunction()
+
+function(_commonlib_prebuilt_compatible dir out_var)
+    _commonlib_prebuilt_toolset_compatible("${dir}" _ok)
+    if(_ok)
+        _commonlib_prebuilt_deps_compatible("${dir}" _ok)
+    endif()
+    set(${out_var} ${_ok} PARENT_SCOPE)
+endfunction()
+
 function(commonlib_resolve_prebuilt out_dir)
     set(${out_dir} "" PARENT_SCOPE)
 
@@ -136,13 +259,17 @@ function(commonlib_resolve_prebuilt out_dir)
         return()
     endif()
 
+    if(DEFINED COMMONLIB_PREBUILT AND NOT COMMONLIB_PREBUILT)
+        return()
+    endif()
+
     # explicit override: a consumer (or this repo's self-test) points at an extracted bundle.
     # Incomplete falls through to auto-fetch (existing behavior); toolset-incompatible returns
     # empty instead, so it doesn't silently auto-fetch an unrelated tag.
     if(COMMONLIB_PREBUILT_DIR)
         _commonlib_prebuilt_complete("${COMMONLIB_PREBUILT_DIR}" _ok)
         if(_ok)
-            _commonlib_prebuilt_toolset_compatible("${COMMONLIB_PREBUILT_DIR}" _toolset_ok)
+            _commonlib_prebuilt_compatible("${COMMONLIB_PREBUILT_DIR}" _toolset_ok)
             if(_toolset_ok)
                 set(${out_dir} "${COMMONLIB_PREBUILT_DIR}" PARENT_SCOPE)
             endif()
@@ -177,7 +304,7 @@ function(commonlib_resolve_prebuilt out_dir)
     if(_ok)
         # No .failed marker for toolset incompatibility: completeness always wins on a later
         # run, so a marker here would never be read, and this lets a toolset upgrade retry free.
-        _commonlib_prebuilt_toolset_compatible("${_cache}" _toolset_ok)
+        _commonlib_prebuilt_compatible("${_cache}" _toolset_ok)
         if(_toolset_ok)
             set(${out_dir} "${_cache}" PARENT_SCOPE)
         endif()
@@ -230,7 +357,7 @@ function(commonlib_resolve_prebuilt out_dir)
     endif()
     # No .failed marker on toolset incompatibility here either — see the cached-bundle
     # short-circuit above for why it would never be read back.
-    _commonlib_prebuilt_toolset_compatible("${_cache}" _toolset_ok)
+    _commonlib_prebuilt_compatible("${_cache}" _toolset_ok)
     if(NOT _toolset_ok)
         return()
     endif()
